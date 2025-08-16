@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Tetris by IrvingCM</title>
+<style>
+  /* --- ESTILO GENERAL --- */
+  body {
+    margin: 0;
+    background: linear-gradient(180deg,#1e1e2f,#2b2b48);
+    font-family: Arial, sans-serif;
+    color: #fff;
+    text-align: center;
+  }
+  h1{margin:15px 0;}
+
+  #menu,#gameover{display:none;}
+  #menu button,#gameover button{
+    background:#ff8e1a;
+    border:none;
+    padding:14px 24px;
+    margin-top:15px;
+    font-size:17px;
+    border-radius:12px;
+    color:#fff;
+  }
+  #tetris{
+    background:#000;
+    box-shadow:0 0 20px rgba(0,0,0,0.6);
+    border:3px solid #444;
+  }
+  #scoreboard{
+    margin:10px 0;
+    font-size:16px;
+  }
+  #nextcanvas{
+    background:#222;
+    border:1px solid #444;
+    margin:0 auto;
+  }
+
+  /* Controles móviles */
+  #controls{
+    margin-top:15px;
+    display:flex;
+    justify-content:center;
+    flex-wrap:wrap;
+    gap:18px;
+  }
+  .btn{
+    padding:15px; min-width:60px;
+    font-size:20px; border:none;
+    background:#444; border-radius:10px;
+    color:#fff;
+    box-shadow:0 4px #222;
+  }
+  .btn:active{
+    transform:translateY(2px);
+    box-shadow:0 2px #111;
+  }
+</style>
+</head>
+<body>
+
+<!-- Pantalla de inicio -->
+<div id="menu">
+  <h1>Tetris by IrvingCM</h1>
+  <button id="startBtn">Iniciar</button>
+</div>
+
+<!-- Juego -->
+<div id="game">
+  <div id="scoreboard">
+    Puntos: <span id="score">0</span> |
+    Líneas: <span id="lines">0</span>
+  </div>
+  <canvas id="tetris" width="240" height="400"></canvas>
+  <p style="margin:6px 0;">Próxima pieza:</p>
+  <canvas id="nextcanvas" width="80" height="80"></canvas>
+
+  <div id="controls">
+    <button class="btn" onclick="playerMove(-1)">⬅️</button>
+    <button class="btn" onclick="playerRotate()">🔄</button>
+    <button class="btn" onclick="playerMove(1)">➡️</button>
+    <button class="btn" onclick="playerDrop()">⬇️</button>
+    <button class="btn" onclick="playerHardDrop()">⏬</button>
+  </div>
+</div>
+
+<!-- Game over -->
+<div id="gameover">
+  <h1>Game Over</h1>
+  <button onclick="restart()">Reintentar</button><br>
+  <button onclick="backToMenu()">Volver al menú</button>
+</div>
+
+<script>
+let menu=document.getElementById("menu"),
+    game=document.getElementById("game"),
+    over=document.getElementById("gameover");
+
+document.getElementById("startBtn").onclick=()=>{
+  menu.style.display="none";
+  startGame();
+};
+
+function backToMenu(){
+  over.style.display="none"; menu.style.display="block";
+}
+
+const canvas=document.getElementById('tetris');
+const ctx=canvas.getContext('2d');
+ctx.scale(20,20);
+
+const nextCtx=document.getElementById('nextcanvas').getContext('2d');
+nextCtx.scale(20,20);
+
+const colors=[ null,'#FF0D72','#0DC2FF','#0DFF72','#F538FF','#FF8E0D','#FFE138','#3877FF'];
+const arena=createMatrix(12,20);
+let dropCounter=0, dropInterval=1000, lastTime=0;
+
+const player={pos:{x:0,y:0},matrix:null,next:null,score:0,lines:0};
+
+function createMatrix(w,h){
+  const m=[]; while(h--) m.push(new Array(w).fill(0));
+  return m;
+}
+
+function createPiece(type){
+  if(type==='T')return[[0,0,0],[1,1,1],[0,1,0]];
+  if(type==='O')return[[2,2],[2,2]];
+  if(type==='L')return[[0,3,0],[0,3,0],[0,3,3]];
+  if(type==='J')return[[0,4,0],[0,4,0],[4,4,0]];
+  if(type==='I')return[[0,5,0,0],[0,5,0,0],[0,5,0,0],[0,5,0,0]];
+  if(type==='S')return[[0,6,6],[6,6,0],[0,0,0]];
+  if(type==='Z')return[[7,7,0],[0,7,7],[0,0,0]];
+}
+
+function drawMatrix(matrix,offset,context){
+  matrix.forEach((row,y)=>{
+    row.forEach((value,x)=>{
+      if(value!==0){
+        context.fillStyle=colors[value];
+        context.fillRect(x+offset.x,y+offset.y,1,1);
+      }
+    });
+  });
+}
+
+function drawNext(){
+  nextCtx.clearRect(0,0,4,4);
+  drawMatrix(player.next,{x:1,y:1},nextCtx);
+}
+
+function collide(arena,p){
+  for(let y=0;y<p.matrix.length;y++){
+    for(let x=0;x<p.matrix[y].length;x++){
+      if(p.matrix[y][x]!==0&&(arena[y+p.pos.y]&&arena[y+p.pos.y][x+p.pos.x])!==0){
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function merge(arena,p){p.matrix.forEach((row,y)=>{row.forEach((val,x)=>{if(val)arena[y+p.pos.y][x+p.pos.x]=val;});});}
+
+function playerReset(){
+  if(!player.next){
+    player.matrix=createPiece(randomPiece());
+    player.next=createPiece(randomPiece());
+  }else{
+    player.matrix=player.next;
+    player.next=createPiece(randomPiece());
+  }
+  drawNext();
+  player.pos.y=0; player.pos.x=(arena[0].length/2|0)-(player.matrix[0].length/2|0);
+  if(collide(arena,player)){
+    over.style.display="block";
+    game.style.display="none";
+  }
+}
+
+function randomPiece(){return 'TJLOSZI'[Math.random()*7|0];}
+
+function playerMove(dir){player.pos.x+=dir;if(collide(arena,player))player.pos.x-=dir;}
+function playerRotate(){
+  const m=player.matrix;
+  m.forEach((row,y)=>{for(let x=0;x<y;++x)[m[x][y],m[y][x]]=[m[y][x],m[x][y]];});
+  m.forEach(row=>row.reverse());
+  if(collide(arena,player)){m.forEach(row=>row.reverse());}
+}
+function playerDrop(){player.pos.y++;if(collide(arena,player)){player.pos.y--;merge(arena,player);playerReset();arenaSweep();}dropCounter=0;}
+function playerHardDrop(){while(!collide(arena,player))player.pos.y++;player.pos.y--;merge(arena,player);playerReset();arenaSweep();dropCounter=0;}
+
+function arenaSweep(){
+  for(let y=arena.length-1;y>=0;--y){
+    if(arena[y].every(v=>v!==0)){
+      arena.splice(y,1);arena.unshift(new Array(12).fill(0));
+      player.score+=10;player.lines++;
+    }
+  }
+  document.getElementById('score').innerText=player.score;
+  document.getElementById('lines').innerText=player.lines;
+}
+
+function draw(){
+  ctx.fillStyle="#000";
+  ctx.fillRect(0,0,12,20);
+  drawMatrix(arena,{x:0,y:0},ctx);
+  drawMatrix(player.matrix,player.pos,ctx);
+}
+
+function update(time=0){
+  const delta=time-lastTime;lastTime=time;
+  dropCounter+=delta;
+  if(dropCounter>dropInterval)playerDrop();
+  draw();
+  requestAnimationFrame(update);
+}
+
+function startGame(){
+  arena.forEach(row=>row.fill(0));
+  player.score=0;player.lines=0;player.next=null;
+  document.getElementById('score').innerText=0;
+  document.getElementById('lines').innerText=0;
+  game.style.display='block';
+  over.style.display='none';
+  playerReset();
+  update();
+}
+
+function restart(){ // desde pantalla de Game Over
+  over.style.display="none";
+  startGame();
+}
+
+// soporte teclado
+document.addEventListener('keydown',(e)=>{
+  if(e.key==='ArrowLeft')playerMove(-1);
+  if(e.key==='ArrowRight')playerMove(1);
+  if(e.key==='ArrowDown')playerDrop();
+  if(e.key==='ArrowUp')playerRotate();
+  if(e.key===' ')playerHardDrop();
+});
+</script>
+</body>
+</html>
